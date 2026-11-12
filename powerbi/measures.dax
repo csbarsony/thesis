@@ -1,0 +1,75 @@
+// ===================================================================
+// Power BI measures - table: v_dashboard_recent (rename 'Bars' if you rename it)
+// Page: single-select slicer on [symbol]. Automatic page refresh: 10 seconds.
+// ===================================================================
+
+// KPI cards
+Last Update = 
+MAX ( Bars[ts_local] )
+
+Last Price = 
+VAR _last = [Last Update]
+RETURN
+    CALCULATE ( MAX ( Bars[close] ), Bars[ts_local] = _last )
+
+Prev Close = 
+VAR _last = [Last Update]
+RETURN
+    CALCULATE ( MAX ( Bars[prev_close] ), Bars[ts_local] = _last )
+
+Daily Change % =
+DIVIDE ( [Last Price] - [Prev Close], [Prev Close] )
+
+Daily Change Color =        // Conditional formatting -> Field values
+IF ( [Daily Change %] >= 0, "#26A69A", "#EF5350")
+
+Daily Change Label =        // e.g. "▲ +1.25%"
+VAR _p = [Daily Change %]
+RETURN
+    IF ( ISBLANK ( _p ), BLANK (),
+        IF ( _p >= 0, "▲ +", "▼ -" ) & FORMAT (_p, "0.00 %" ) )
+
+Select Symbol = 
+SELECTEDVALUE ( Bars[symbol], "Choose one symbol" )
+
+// Main price chart
+Close Price = MAX ( Bars[close] )
+SMA 20 = MAX ( Bars[sma20] )
+
+// "Last hour" window relative to the newest bar (visual-level filter: = 1)
+In Last Hour = 
+VAR _last = CALCULATE ( MAX ( Bars[ts_local] ), ALLSELECTED ( Bars ) )
+RETURN
+    IF ( MAX ( Bars[ts_local] ) >= _last - TIME ( 1, 0, 0 ), 1, 0 )
+
+// Indicators
+RSI 14 = MAX ( Bars[rsi14] )
+MACD Line = MAX ( Bars[macd] )
+MACD Signal = MAX ( Bars[macd_signal] )
+MACD Hist = MAX ( Bars[macd_hist] )
+
+MACD Hist Color = 
+IF ( [MACD Hist] >= 0, "#26A69A", "#EF5350")
+
+RSI State = 
+SWITCH ( True (),
+    [RSI14] >= 70, "Overbought",
+    [RSI14] <= 30, "Oversold",
+    "Neutral" )
+
+// Volume
+Volume = SUM ( Bars[volume] )
+
+Volume Color = 
+IF ( MAX ( Bars[close] ) >= MAX ( Bars[open] ), "#26A69A", "#EF5350" )
+
+// Volume spike flag: current bar > 3 x average of the previous 30 bars
+Volume Spike = 
+VAR _t = MAX ( Bars[ts_local] )
+VAR _avg = 
+    CALCULATE (
+        AVERAGE ( Bars[volume] ),
+        FILTER ( ALLSELECTED ( Bars[ts_local] ),
+                Bars[ts_local] < _t && Bars[ts_local] >= _t - TIME ( 0, 5, 0) ) )
+RETURN
+    IF ( _avg > 0 && [Volume] > 3 * _avg, 1, 0)
