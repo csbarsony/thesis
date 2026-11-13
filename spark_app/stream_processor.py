@@ -84,4 +84,84 @@ def read_kafka(spark: SparkSession) -> DataFrame:
             .filter(F.col("sysmbol").isNotNull() & F.col("ts_utc").isNotNull()
                     & F.col("close").isNotNull())
             .withColumn("trade_date", F.to_date("ts_utc")))
-    
+    # No watermark needed: there is no stateful aggregation here. Late / repeated
+    # bars are handled by the UPSERT on (symbol, ts_utc) in the serving layer.
+
+
+# serving layer
+UPSERT_BARS = """
+INSERT INTO stock_bars (symbol, ts_utc, open, high, low, close, volume, prev_close, source)
+VALUES %s
+ON CONFLICT (symbol, ts_utc) DO UPDATE SET
+    open = EXCLUDED.open, high = EXCLUDED.high, low = EXCLUDED.low, close = EXCLUDED.close,
+    volume = EXCLUDED.volume, prev_close = COALESCE(EXCLUDED.prev_close, stock_bars.prev_close),
+    source = EXCLUDED.source, ingested_at = now() AT TIME ZONE 'utc'
+"""
+
+UPSERT_IND = """
+INSERT INTO stock_indicators (symbol, ts_utc, sma20, rsi14, macd, macd_signal, macd_hist)
+VALUES %s
+ON CONFLICT (symbol, ts_utc) DO UPDATE SET
+    sma20 = EXCLUDED.sma20, rsi14 = EXCLUDED.rsi14, macd = EXCLUDED.macd,
+    macd_signal = EXCLUDED.macd_signal, macd_hist = EXCLUDED.macd_hist
+    """
+
+
+def _none_if_nan(v):
+    return None if v is None or (isinstance(v, float) and pd.isna(v)) else v
+
+
+def recompute_indicators(cur, symbol: str, touched_from) -> int:
+    cur.execute(
+        "SELECT symbol, ts_utc, close FROM stock bars WHERE symbol = %s "
+        "ORDER BY ts_utc DESC LIMIT %s", (symbol, config.INDICATOR_LOOKBACK))
+    bars = pd.DataFrame(cur.fetchall(), columns=["symbol", "ts_utc", "close"])
+    if bars.empty:
+        return 0
+    ind = compute_all(bars, config.SMA_PERIOD, config.RSI_PERIOD,
+                      config.MACD_FAST, config.MACD_SLOW, config.MACD_SIGNAL)
+    ind = ind[ind["ts_utc"] >= touched_from]
+    rows = [tuple(_none_if_nan(v) for v in r) for r in
+            ind[["symbol", "ts_utc", "sma20", "rsi14", "macd", "macd_signal", "macd_hist"]]
+            .itertuples(index=False, name=None)]
+    if rows:
+        execute_values(cur, UPSERT_IND, rows)
+    return len(rows)
+
+
+def write_serving(batch: DataFrame, batch_id: int) -> None:
+    """foreachBatch sink. UPSERTs make it idempotent -> safe on reply after a crash."""
+    # keep only the newest version of each (symbol, bar) inside the micro-batch
+    w = Window.partitionBy("symbol", "ts_utc").orderBy(F.col("kafka_ts").desc())
+    # ts is sent as a UTC string: collect() would otherwise shift native datetimes
+    # into the local (Budapest) timezone of the Python process.
+    latest = (batch.withColumn("rn", F.row_number().over(w)).filter("rn = 1")
+              .select("symbol", F.date_format("ts_utc", "yyyy-MM-dd HH:mm:ss").alias("ts"),
+                      "open", "high", "low", "close", "volume", "prev_close", "source"))
+    rows = [tuple(r) for r in latest.collect()]
+    if not rows:
+        return
+    rows = [(s, ts, o, h, l, c, int(v or 0), pc, src) for s, ts, o, h, l, c, v, pc, src in rows]
+
+    touched = {}
+    for r in rows:
+        ts = pd.Timestamp(r[1])
+        touched[r[0]] = min(touched.get(r[0], ts), ts)
+
+    with psycopg2.connect(**config.PG) as conn, conn.cursor() as cur:
+        execute_values(cur, UPSERT_BARS, rows)
+        n_ind = sum(recompute_indicators(cur, sym, ts_from) for sym, ts_from in touched.items())
+    log.info("batch %s: %d bars upserted, %d indicator rows, symbols=%s", 
+             batch_id, len(rows), n_ind, sorted(touched))
+
+
+# main
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    spark = build_spark()
+    spark.sparkContext.setLoglevel("WARN")
+    stram = read_kafka(spark)
+
+    lake_q = (
+        
+    )
