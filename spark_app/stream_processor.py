@@ -162,6 +162,30 @@ def main() -> None:
     spark.sparkContext.setLoglevel("WARN")
     stram = read_kafka(spark)
 
-    lake_q = (
-        
-    )
+    lake_q = (stream.WriteStream
+              .queryName("lake")
+              .format("parquet")
+              .option("path", str(config.BRONZE_PATH))
+              .option("checkpointLocation", str(config.CHECKPOINT_DIR / "lake"))
+              .partitionBy("symbol", "trade_date")
+              .outputMode("append")
+              .trigger(processingTime="30 seconds")     # fewer, larger files
+              .start())
+
+    serving_q = (stream.writeStream
+                 .queryName("serving")
+                 .foreachBatch(write_serving)
+                 .option("checkpointLocation", str(config.CHECKPOINT_DIR / "serving"))
+                 .trigger(processingTime="5 seconds")   # < 10 s bar size
+                 .start())
+
+    log.info("Running queries: %s", [q.name for q in (lake_q, serving_q)])
+    try:
+        spark.streams.awaitAnyTermination()
+    except:
+        for q in spark.streams.active:
+            q.stop()
+
+
+if __name__ == "__main__":
+    main()

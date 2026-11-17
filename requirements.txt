@@ -1,0 +1,10 @@
+# Python 3.10-3.12 recommended
+yfinance>=0.2.60
+confluent-kafka>=2.4
+pyspark>=3.5,<4.2
+pandas>=2.0
+numpy>=1.24
+psycopg2-binary>=2.9
+python-dotenv>=1.0
+pytest>=8.0
+ipykernel
