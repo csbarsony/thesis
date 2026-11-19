@@ -25,13 +25,14 @@ from datetime import timezone
 from typing import Dict, Optional
 
 import yfinance as yf
+import confluent_kafka
 from confluent_kafka import Producer
 
 from common import config
 from producer.bar_aggregator import BarAggregator
 
 log = logging.getLogger("producer")
-_stop = threading.Event
+_stop = threading.Event()
 
 
 # -- Kafka

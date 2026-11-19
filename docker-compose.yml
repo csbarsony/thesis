@@ -22,7 +22,7 @@ services:
       - kafka-data:/var/lib/kafka/data
 
   postgres:
-    image: postges:16
+    image: postgres:16
     container_name: postgres
     ports:
       - "5432:5432"
