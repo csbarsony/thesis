@@ -5,14 +5,14 @@ from common import config
 
 QUERIES ={
     "row_count_per_symbol": """
-        SELECT symbol, COUNT(*) AS bars, MIN(ts_utc) AS first bar, MAX(ts_utc) AS last_bar
+        SELECT symbol, COUNT(*) AS bars, MIN(ts_utc) AS first_bar, MAX(ts_utc) AS last_bar
         FROM stock_bars_lake GROUP BY symbol ORDER BY symbol""",
     "daily_ohlcv": """
         SELECT symbol, trade_date,
                 MIN_BY(open, ts_utc) AS open, MAX(high) AS high,
                 MIN(low)             AS low,  MAX_BY(close, ts_utc) AS close,
                 SUM(volume)          AS volume
-        FROM stock_bars_lake GROUP BY symbol, trade_date, ORDER BY symbol, trade_date""",
+        FROM stock_bars_lake GROUP BY symbol, trade_date ORDER BY symbol, trade_date""",
     "volume_spikes_3x": """
         WITH v AS (
             SELECT symbol, ts_utc, volume,

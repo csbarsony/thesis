@@ -22,8 +22,17 @@ tests/              pytest unit tests (indicators, bar aggregation)
 | Power BI Desktop | current |
 
 **Windows note:** Spark writes Parquet/checkpoints through Hadoop libraries; on native Windows
-you need `winutils.exe` * `hadoop.dll` and `HADOOP_HOME`. Running Python/Spark inside **WSL2**
-(VS Code "WSL" extension) avoids this entirely; Docker and Power BI stay on Windows.
+you need compatible Hadoop Windows binaries (`winutils.exe` and `hadoop.dll`) and `HADOOP_HOME`.
+For example, if they are in `C:\hadoop\bin`, set the variables in PowerShell before starting
+Spark:
+```powershell
+$env:HADOOP_HOME = "F:\hadoop"
+$env:PATH = "$env:HADOOP_HOME\bin;$env:PATH"
+python -m spark_app.stream_processor
+```
+The `HADOOP_HOME` directory must contain `bin\winutils.exe`; the Spark startup check reports
+an actionable error if it is missing. Running Python/Spark inside **WSL2** (VS Code "WSL"
+extension) avoids the Windows Hadoop binaries; Docker and Power BI can stay on Windows.
 
 ## Run
 ```bash
@@ -46,7 +55,7 @@ python -m spark_app.stream_processor
 python -m spark_app.history_sql
 ```
 Check the data: `./scripts/consume_debug.sh` (raw Kafka messages) and
-`docker exec -it postges psql -U stocks -c "SELECT * FROM v_dashboard ORDER BY ts_utc DESC LIMIT 10;"`.
+`docker exec -it postgres psql -U stocks -c "SELECT * FROM v_dashboard ORDER BY ts_utc DESC LIMIT 10;"`.
 Then follow `powerbi/SETUP.md`
 
 ## Native Kafka install (without Docker, Kafka 4.x quickstart)

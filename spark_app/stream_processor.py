@@ -15,13 +15,14 @@ from __future__ import annotations
 import logging
 import os
 import sys
+from pathlib import Path
 
 import pandas as pd
 import psycopg2
 from psycopg2.extras import execute_values
 import pyspark
 from pyspark.sql import DataFrame, SparkSession, Window
-from pyspark.sql import function as F
+from pyspark.sql import functions as F
 from pyspark.sql.types import (DoubleType, LongType, StringType, StructField, StructType)
 
 from common import config
@@ -50,13 +51,31 @@ def kafka_package() -> str:
     return f"org.apache.spark:spark-sql-kafka-0-10_{scala}:{ver}"
 
 
+def _validate_windows_hadoop() -> None:
+    if os.name != "nt":
+        return
+    hadoop_home = os.environ.get("HADOOP_HOME")
+    winutils = Path(hadoop_home, "bin", "winutils.exe") if hadoop_home else None
+    if winutils is None or not winutils.is_file():
+        raise RuntimeError(
+            "Native Windows Spark requires winutils.exe. Install compatible Hadoop "
+            "Windows binaries, set HADOOP_HOME to their directory (containing bin"
+            "\\winutils.exe), and add its bin directory to PATH. See the Windows "
+            "setup instructions in README.md; alternatively, run Spark in WSL2."
+        )
+
+
 def build_spark() -> SparkSession:
+    _validate_windows_hadoop()
     os.environ.setdefault("PYSPARK_PYTHON", sys.executable)
     os.environ.setdefault("PYSPARK_DRIVER_PYTHON", sys.executable)
+    spark_local_dir = Path(os.environ.get("LOCALAPPDATA", str(config.DATA_DIR))) / "Spark" / "local"
+    spark_local_dir.mkdir(parents=True, exist_ok=True)
     return (SparkSession.builder
             .appName("stock-stream")
             .master("local[*]")
             .config("spark.jars.packages", kafka_package())
+            .config("spark.local.dir", str(spark_local_dir))
             .config("spark.sql.session.timeZone", "UTC")
             .config("spark.sql.shuffle.partitions", "4")
             .config("spark.sql.warehouse.dir", str(config.DATA_DIR / "warehouse"))
@@ -81,7 +100,7 @@ def read_kafka(spark: SparkSession) -> DataFrame:
     return (parsed
             .withColumn("ts_utc", F.to_timestamp("timestamp"))
             .drop("timestamp")
-            .filter(F.col("sysmbol").isNotNull() & F.col("ts_utc").isNotNull()
+            .filter(F.col("symbol").isNotNull() & F.col("ts_utc").isNotNull()
                     & F.col("close").isNotNull())
             .withColumn("trade_date", F.to_date("ts_utc")))
     # No watermark needed: there is no stateful aggregation here. Late / repeated
@@ -113,7 +132,7 @@ def _none_if_nan(v):
 
 def recompute_indicators(cur, symbol: str, touched_from) -> int:
     cur.execute(
-        "SELECT symbol, ts_utc, close FROM stock bars WHERE symbol = %s "
+        "SELECT symbol, ts_utc, close FROM stock_bars WHERE symbol = %s "
         "ORDER BY ts_utc DESC LIMIT %s", (symbol, config.INDICATOR_LOOKBACK))
     bars = pd.DataFrame(cur.fetchall(), columns=["symbol", "ts_utc", "close"])
     if bars.empty:
@@ -159,10 +178,10 @@ def write_serving(batch: DataFrame, batch_id: int) -> None:
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     spark = build_spark()
-    spark.sparkContext.setLoglevel("WARN")
-    stram = read_kafka(spark)
+    spark.sparkContext.setLogLevel("WARN")
+    stream = read_kafka(spark)
 
-    lake_q = (stream.WriteStream
+    lake_q = (stream.writeStream
               .queryName("lake")
               .format("parquet")
               .option("path", str(config.BRONZE_PATH))
