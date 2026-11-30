@@ -26,6 +26,7 @@ from typing import Dict, Optional
 
 import yfinance as yf
 import confluent_kafka
+import pandas as pd
 from confluent_kafka import Producer
 
 from common import config
@@ -62,10 +63,22 @@ def send(producer: Producer, record: dict)-> None:
 
 # -- helpers
 def previous_close(symbol: str) -> Optional[float]:
+    tk = yf.Ticker(symbol)
     try:
-        return float(yf.Ticker(symbol).fast_info["prevousClose"])
-    except Exception:   # noqa: BLE001 - metadata is optional
-        return None
+        v = tk.fast_info['previousClose']
+        if v:
+            return float(v)
+    except Exception as exc:
+        log.warning("fast_info previousClose failed for %s: %s", symbol, exc)
+    try:
+        d = tk.history(period="5d", interval="1d")
+        today = pd.TimeStamp.now(tz=d.index.tz).normalize()
+        d = d[d.index < today]
+        if not d.empty:
+            return float(d["Close"].iloc[-1])
+    except Exception as exc:
+        log.warning("history() previous close failed for %s: %s", symbol, exc)
+    return None
 
 
 def _num(msg: dict, *keys, cast=float):
@@ -114,6 +127,7 @@ def run_ws(producer: Producer, symbols) -> None:
     agg = BarAggregator(bar_seconds=config.BAR_SECONDS)
     lock = threading.Lock()
     prev_close = {s: previous_close(s) for s in symbols}
+    log.info("Previous closes: %s", prev_close)
 
     def on_message(msg: dict) -> None:
         sym = msg.get("id")
