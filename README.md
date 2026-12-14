@@ -93,3 +93,6 @@ FROM stock_bars WHERE source = 'ws' GROUP BY symbol;
 * Spark throughput: `serving_q.lastProgress` (`processedPowsPerSecond`, `durationMs`).
 * Fault tolerance test: stop the Spark job for a few minutes while the producer runs, restart
  it - the checkpint resumes from the stored Kafka offsets and no bars are missing.
+
+
+Source code at: https://github.com/csbarsony/thesis
