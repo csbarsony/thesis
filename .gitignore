@@ -1,2 +1,5 @@
 data/*
 *.pyc
+*.cpython-313.pyc
+producer/__pycache__/*
+producer/__pycache__/stock_producer.cpython-313.pyc

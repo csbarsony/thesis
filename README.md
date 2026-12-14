@@ -18,7 +18,8 @@ tests/              pytest unit tests (indicators, bar aggregation)
 |---|---|
 | Python | 3.10 - 3.12 | 
 | Java | 17 (Spark 4.x needs 17/21; Spark 3.5 also works with 11) |
-| Docker Desktop | for Kafka + PostgreSQL |
+| Apache Kafka | 4.x, running natively |
+| PostgreSQL | 16 or compatible |
 | Power BI Desktop | current |
 
 **Windows note:** Spark writes Parquet/checkpoints through Hadoop libraries; on native Windows
@@ -32,7 +33,7 @@ python -m spark_app.stream_processor
 ```
 The `HADOOP_HOME` directory must contain `bin\winutils.exe`; the Spark startup check reports
 an actionable error if it is missing. Running Python/Spark inside **WSL2** (VS Code "WSL"
-extension) avoids the Windows Hadoop binaries; Docker and Power BI can stay on Windows.
+extension) avoids the Windows Hadoop binaries; Power BI can stay on Windows.
 
 ## Run
 ```bash
@@ -40,7 +41,9 @@ python -m venv .venv && source .venv/bin/activate       # Windows: .venv\Scripts
 pip install -r requirements.txt
 cp .env.example .env
 
-docker compose up -d            # Kafka 4.0 (KRaft) + PostgreSQL (tables created automatically)
+# Start native Kafka and PostgreSQL first, then initialize the serving database:
+psql -U stocks -d stocks -f sql/init.sql
+export KAFKA_HOME=/path/to/kafka
 ./scripts/create_topic.sh       # topic 'stock-prices', 3 partitions
 python -m pytest -q             # unit tests
 
@@ -55,10 +58,10 @@ python -m spark_app.stream_processor
 python -m spark_app.history_sql
 ```
 Check the data: `./scripts/consume_debug.sh` (raw Kafka messages) and
-`docker exec -it postgres psql -U stocks -c "SELECT * FROM v_dashboard ORDER BY ts_utc DESC LIMIT 10;"`.
+`psql -U stocks -d stocks -c "SELECT * FROM v_dashboard ORDER BY ts_utc DESC LIMIT 10;"`.
 Then follow `powerbi/SETUP.md`
 
-## Native Kafka install (without Docker, Kafka 4.x quickstart)
+## Native Kafka install (Kafka 4.x quickstart)
 ```bash
 KAFKA_CLUSTER_ID="$(bin/kafka-storage.sh random-uuid)"
 bin/kafka-storage.sh format --standalone -t $KAFKA_CLUSTER_ID -c config/server.properties
